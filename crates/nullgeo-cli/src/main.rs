@@ -36,6 +36,13 @@ struct Cli {
     command: Command,
 }
 
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+enum SolverKind {
+    #[default]
+    Rk45,
+    Analytic,
+}
+
 #[derive(Subcommand, Debug)]
 enum Command {
     Propagate(PropagateArgs),
@@ -45,6 +52,12 @@ enum Command {
         /// Export contributing thin-disk subrays to a new directory (schema v1).
         #[arg(long, value_name = "DIRECTORY")]
         transfer_export: Option<std::path::PathBuf>,
+        /// Geodesic solver backend (rk45 for general spacetimes, analytic for Kerr/Schwarzschild thin disks).
+        #[arg(long, value_enum, default_value_t = SolverKind::Rk45)]
+        solver: SolverKind,
+        /// Maximum equatorial crossing order for the analytic Kerr solver.
+        #[arg(long, default_value_t = 4)]
+        max_order: u32,
     },
 
     Shadow(ShadowArgs),
@@ -126,7 +139,9 @@ fn main() {
         Command::Render {
             scene,
             transfer_export,
-        } => run_render(&scene, transfer_export.as_deref()),
+            solver,
+            max_order,
+        } => run_render(&scene, transfer_export.as_deref(), solver, max_order),
         Command::Shadow(args) => run_shadow(&args),
     };
 
@@ -242,7 +257,12 @@ fn run_propagate_with<S: Spacetime>(spacetime: &S, args: &PropagateArgs) -> Resu
     Ok(())
 }
 
-fn run_render(path: &str, transfer_export: Option<&Path>) -> Result<(), String> {
+fn run_render(
+    path: &str,
+    transfer_export: Option<&Path>,
+    solver: SolverKind,
+    max_order: u32,
+) -> Result<(), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
     let file: SceneFile =
         toml::from_str(&text).map_err(|e| format!("invalid scene file {path}: {e}"))?;
@@ -274,8 +294,38 @@ fn run_render(path: &str, transfer_export: Option<&Path>) -> Result<(), String> 
         }
     }
 
-    let buffer = dispatch_spacetime!(&spacetime, |s| trace_geometry(s, &camera, &scene, &cfg))
-        .map_err(|e| e.to_string())?;
+    let buffer = match solver {
+        SolverKind::Rk45 => {
+            dispatch_spacetime!(&spacetime, |s| { trace_geometry(s, &camera, &scene, &cfg) })
+                .map_err(|e| e.to_string())?
+        }
+        SolverKind::Analytic => {
+            if !matches!(scene.sky, SkyMap::Uniform(_))
+                || scene
+                    .sky_secondary
+                    .as_ref()
+                    .is_some_and(|s| !matches!(s, SkyMap::Uniform(_)))
+            {
+                return Err(
+                    "analytic Kerr solver requires a uniform sky (no texture/checker/graticule)"
+                        .into(),
+                );
+            }
+            let kerr = match &spacetime {
+                BuiltSpacetime::Kerr(k) => *k,
+                BuiltSpacetime::Schwarzschild(s) => {
+                    nullgeo::spacetimes::Kerr::new(s.mass(), 0.0).map_err(|e| e.to_string())?
+                }
+                _ => {
+                    return Err(
+                        "analytic solver supports only Kerr and Schwarzschild spacetimes".into(),
+                    )
+                }
+            };
+            nullgeo_kerr::trace_kerr_geometry(&kerr, &camera, &scene, max_order)
+                .map_err(|e| e.to_string())?
+        }
+    };
 
     if let Some(destination) = transfer_export {
         transfer::write(destination, &buffer, &camera, &scene, &cfg, &file, &text)?;

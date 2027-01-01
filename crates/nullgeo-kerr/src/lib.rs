@@ -209,12 +209,66 @@ pub fn trace_kerr_geometry(
     #[cfg(not(feature = "parallel"))]
     let rays: Vec<RayInfo> = (0..total).map(trace_index).collect();
 
+    let mut refined = vec![Vec::new(); pixels];
+    if camera.spec.supersample_max > camera.spec.supersample {
+        let mask = class_boundary_mask(&rays[..pixels], width, height);
+        let flagged: Vec<usize> = (0..pixels).filter(|&p| mask[p]).collect();
+        let refine_offsets = camera.subpixel_offsets_for(camera.spec.supersample_max);
+        let refine_samples = refine_offsets.len();
+        let refine_total = flagged.len() * refine_samples;
+        let trace_refined = |index: usize| {
+            let pixel = flagged[index / refine_samples];
+            let offset = refine_offsets[index % refine_samples];
+            probe(pixel, offset)
+        };
+        #[cfg(feature = "parallel")]
+        let flat_refined: Vec<RayInfo> = {
+            use rayon::prelude::*;
+            (0..refine_total)
+                .into_par_iter()
+                .map(trace_refined)
+                .collect()
+        };
+        #[cfg(not(feature = "parallel"))]
+        let flat_refined: Vec<RayInfo> = (0..refine_total).map(trace_refined).collect();
+        for (chunk, &pixel) in flat_refined.chunks_exact(refine_samples).zip(&flagged) {
+            refined[pixel] = chunk.to_vec();
+        }
+    }
+
     Ok(GeometryBuffer {
         width,
         height,
         samples,
         annulus: disk_setup.map(|(_, a, _)| a),
         rays,
-        refined: vec![Vec::new(); pixels],
+        refined,
     })
+}
+
+const NEIGHBORS: [(isize, isize); 8] = [
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (-1, 0),
+    (1, 0),
+    (-1, 1),
+    (0, 1),
+    (1, 1),
+];
+
+fn class_boundary_mask(primary: &[RayInfo], width: usize, height: usize) -> Vec<bool> {
+    let at = |i: isize, j: isize| -> Option<&RayInfo> {
+        (i >= 0 && j >= 0 && i < width as isize && j < height as isize)
+            .then(|| &primary[j as usize * width + i as usize])
+    };
+    (0..width * height)
+        .map(|pixel| {
+            let (i, j) = ((pixel % width) as isize, (pixel / width) as isize);
+            let here = primary[pixel].class();
+            NEIGHBORS
+                .iter()
+                .any(|&(di, dj)| at(i + di, j + dj).is_some_and(|n| n.class() != here))
+        })
+        .collect()
 }
