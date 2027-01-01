@@ -115,6 +115,12 @@ pub fn trace_with_stats<S: Spacetime + ?Sized>(
         if spacetime.is_captured(&s.x) {
             return (Termination::Captured { state: s }, stats);
         }
+        if cfg.disk.as_ref().is_none_or(|d| r < d.r_in) {
+            if let Some(r_horizon) = spacetime.guaranteed_capture(&s.x, &s.p, &k.0) {
+                stats.min_radius = stats.min_radius.min(r_horizon);
+                return (Termination::Captured { state: s }, stats);
+            }
+        }
         if r > cfg.escape_radius {
             let escaped = Termination::Escaped {
                 side: spacetime.sky_side(&s.x),
@@ -236,6 +242,18 @@ pub fn trace_disk<S: Spacetime + ?Sized>(
                 disk_transmission: transmission,
                 first_crossing,
             };
+        }
+        if cfg.disk.as_ref().is_none_or(|d| r < d.r_in) {
+            if let Some(r_horizon) = spacetime.guaranteed_capture(&s.x, &s.p, &k.0) {
+                stats.min_radius = stats.min_radius.min(r_horizon);
+                return DiskTrace {
+                    termination: Termination::Captured { state: s },
+                    stats,
+                    disk_radiance: radiance,
+                    disk_transmission: transmission,
+                    first_crossing,
+                };
+            }
         }
         if r > cfg.escape_radius {
             return DiskTrace {

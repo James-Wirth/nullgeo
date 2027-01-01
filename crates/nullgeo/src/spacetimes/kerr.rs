@@ -6,6 +6,8 @@ use crate::{Error, Result};
 pub struct Kerr {
     m: f64,
     a: f64,
+    r_plus: f64,
+    r_plus_sq: f64,
     r_capture_sq: f64,
 }
 
@@ -16,10 +18,13 @@ impl Kerr {
                 "Kerr requires |a| <= M, got a = {a}, M = {m}"
             )));
         }
-        let r_cap = (m + (m * m - a * a).sqrt()) * (1.0 + 1e-3);
+        let r_plus = m + (m * m - a * a).sqrt();
+        let r_cap = r_plus * (1.0 + 1e-3);
         Ok(Self {
             m,
             a,
+            r_plus,
+            r_plus_sq: r_plus * r_plus,
             r_capture_sq: r_cap * r_cap,
         })
     }
@@ -69,6 +74,26 @@ impl Chart for Kerr {
 impl Spacetime for Kerr {
     fn is_captured(&self, x: &Vec4) -> bool {
         self.ks_radius_sq(x) <= self.r_capture_sq
+    }
+
+    fn guaranteed_capture(&self, x: &Vec4, p: &Vec4, dx: &Vec4) -> Option<f64> {
+        if self.m <= 0.0 || p[0] == 0.0 {
+            return None;
+        }
+        let r2 = self.ks_radius_sq(x);
+        let a2 = self.a * self.a;
+        let radial_dot = r2 * (x[1] * dx[1] + x[2] * dx[2]) + (r2 + a2) * x[3] * dx[3];
+        if radial_dot >= 0.0 {
+            return None;
+        }
+        let xi = -(x[1] * p[2] - x[2] * p[1]) / p[0];
+        let a_xi = self.a * xi;
+        if self.r_plus_sq + a2 - a_xi <= 0.0 || r2 + a2 - a_xi <= 0.0 {
+            return None;
+        }
+        let r = r2.sqrt();
+        let h_prime_num = r * r2 - 3.0 * self.m * r2 + (a2 + a_xi) * r + self.m * (a2 - a_xi);
+        (h_prime_num < -1e-6 * self.m * self.m * self.m).then_some(self.r_plus)
     }
 
     fn circular_orbits(&self) -> Option<&dyn CircularOrbits> {

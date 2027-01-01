@@ -35,6 +35,19 @@ impl Spacetime for Schwarzschild {
         r2 <= self.r_capture_sq
     }
 
+    fn guaranteed_capture(&self, x: &Vec4, _p: &Vec4, dx: &Vec4) -> Option<f64> {
+        if self.m <= 0.0 {
+            return None;
+        }
+        let r2 = x[1] * x[1] + x[2] * x[2] + x[3] * x[3];
+        let r_limit = 2.99 * self.m;
+        if r2 < r_limit * r_limit && x[1] * dx[1] + x[2] * dx[2] + x[3] * dx[3] < 0.0 {
+            Some(2.0 * self.m)
+        } else {
+            None
+        }
+    }
+
     fn circular_orbits(&self) -> Option<&dyn CircularOrbits> {
         Some(self)
     }

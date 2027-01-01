@@ -26,6 +26,10 @@ pub trait Spacetime: Metric + Chart {
         false
     }
 
+    fn guaranteed_capture(&self, _x: &Vec4, _p: &Vec4, _dx: &Vec4) -> Option<f64> {
+        None
+    }
+
     fn sky_side(&self, _x: &Vec4) -> SkySide {
         SkySide::Primary
     }
