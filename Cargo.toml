@@ -2,6 +2,7 @@
 members = [
   "crates/nullgeo",
   "crates/nullgeo-cli",
+  "crates/nullgeo-kerr",
 ]
 resolver = "2"
 

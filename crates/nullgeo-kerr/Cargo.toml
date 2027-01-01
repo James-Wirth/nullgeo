@@ -1,0 +1,26 @@
+[package]
+name = "nullgeo-kerr"
+description = "Analytic Mino-time Kerr null-geodesic solver for nullgeo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+categories.workspace = true
+keywords.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+parallel = ["dep:rayon", "nullgeo/parallel"]
+
+[dependencies]
+nullgeo = { path = "../nullgeo", version = "0.2.0" }
+rayon = { workspace = true, optional = true }
+
+[[bench]]
+name = "kerr_analytic"
+harness = false

@@ -395,6 +395,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nullgeo-kerr"
+version = "0.2.0"
+dependencies = [
+ "nullgeo",
+ "rayon",
+]
+
+[[package]]
 name = "num-complex"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
