@@ -56,56 +56,6 @@ pub struct StepResult {
     pub accepted: bool,
 }
 
-const DP_A: [[f64; 6]; 6] = [
-    [1.0 / 5.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    [3.0 / 40.0, 9.0 / 40.0, 0.0, 0.0, 0.0, 0.0],
-    [44.0 / 45.0, -56.0 / 15.0, 32.0 / 9.0, 0.0, 0.0, 0.0],
-    [
-        19372.0 / 6561.0,
-        -25360.0 / 2187.0,
-        64448.0 / 6561.0,
-        -212.0 / 729.0,
-        0.0,
-        0.0,
-    ],
-    [
-        9017.0 / 3168.0,
-        -355.0 / 33.0,
-        46732.0 / 5247.0,
-        49.0 / 176.0,
-        -5103.0 / 18656.0,
-        0.0,
-    ],
-    [
-        35.0 / 384.0,
-        0.0,
-        500.0 / 1113.0,
-        125.0 / 192.0,
-        -2187.0 / 6784.0,
-        11.0 / 84.0,
-    ],
-];
-
-const DP_B5: [f64; 7] = [
-    35.0 / 384.0,
-    0.0,
-    500.0 / 1113.0,
-    125.0 / 192.0,
-    -2187.0 / 6784.0,
-    11.0 / 84.0,
-    0.0,
-];
-
-const DP_B4: [f64; 7] = [
-    5179.0 / 57600.0,
-    0.0,
-    7571.0 / 16695.0,
-    393.0 / 640.0,
-    -92097.0 / 339200.0,
-    187.0 / 2100.0,
-    1.0 / 40.0,
-];
-
 const STEP_SAFETY: f64 = 0.9;
 const STEP_SHRINK_MIN: f64 = 0.2;
 const STEP_GROW_MAX: f64 = 5.0;
@@ -116,30 +66,85 @@ pub fn rk45_step<M: Metric + ?Sized>(
     dl: f64,
     tol: &Tolerances,
 ) -> StepResult {
-    let mut kx = [Vec4::zeros(); 7];
-    let mut kp = [Vec4::zeros(); 7];
-    (kx[0], kp[0]) = rhs_hamiltonian(m, s);
+    let k0 = rhs_hamiltonian(m, s);
+    rk45_step_fsal(m, s, k0, dl, tol).0
+}
 
-    for i in 1..7 {
-        let mut stage = *s;
-        for j in 0..i {
-            let a = DP_A[i - 1][j];
-            stage.x += dl * a * kx[j];
-            stage.p += dl * a * kp[j];
-        }
-        (kx[i], kp[i]) = rhs_hamiltonian(m, &stage);
-    }
+pub fn rk45_step_fsal<M: Metric + ?Sized>(
+    m: &M,
+    s: &PhasePoint,
+    k0: (Vec4, Vec4),
+    dl: f64,
+    tol: &Tolerances,
+) -> (StepResult, (Vec4, Vec4)) {
+    let (k0x, k0p) = k0;
 
-    let mut s5 = *s;
-    let mut s4 = *s;
-    for i in 0..7 {
-        s5.x += dl * DP_B5[i] * kx[i];
-        s5.p += dl * DP_B5[i] * kp[i];
-        s4.x += dl * DP_B4[i] * kx[i];
-        s4.p += dl * DP_B4[i] * kp[i];
-    }
+    let stage1 = PhasePoint {
+        x: s.x + dl * (1.0 / 5.0) * k0x,
+        p: s.p + dl * (1.0 / 5.0) * k0p,
+    };
+    let (k1x, k1p) = rhs_hamiltonian(m, &stage1);
 
-    let err = error_norm(s, &s5, &s4, tol);
+    let stage2 = PhasePoint {
+        x: s.x + dl * ((3.0 / 40.0) * k0x + (9.0 / 40.0) * k1x),
+        p: s.p + dl * ((3.0 / 40.0) * k0p + (9.0 / 40.0) * k1p),
+    };
+    let (k2x, k2p) = rhs_hamiltonian(m, &stage2);
+
+    let stage3 = PhasePoint {
+        x: s.x + dl * ((44.0 / 45.0) * k0x - (56.0 / 15.0) * k1x + (32.0 / 9.0) * k2x),
+        p: s.p + dl * ((44.0 / 45.0) * k0p - (56.0 / 15.0) * k1p + (32.0 / 9.0) * k2p),
+    };
+    let (k3x, k3p) = rhs_hamiltonian(m, &stage3);
+
+    let stage4 = PhasePoint {
+        x: s.x
+            + dl * ((19372.0 / 6561.0) * k0x - (25360.0 / 2187.0) * k1x + (64448.0 / 6561.0) * k2x
+                - (212.0 / 729.0) * k3x),
+        p: s.p
+            + dl * ((19372.0 / 6561.0) * k0p - (25360.0 / 2187.0) * k1p + (64448.0 / 6561.0) * k2p
+                - (212.0 / 729.0) * k3p),
+    };
+    let (k4x, k4p) = rhs_hamiltonian(m, &stage4);
+
+    let stage5 = PhasePoint {
+        x: s.x
+            + dl * ((9017.0 / 3168.0) * k0x - (355.0 / 33.0) * k1x
+                + (46732.0 / 5247.0) * k2x
+                + (49.0 / 176.0) * k3x
+                - (5103.0 / 18656.0) * k4x),
+        p: s.p
+            + dl * ((9017.0 / 3168.0) * k0p - (355.0 / 33.0) * k1p
+                + (46732.0 / 5247.0) * k2p
+                + (49.0 / 176.0) * k3p
+                - (5103.0 / 18656.0) * k4p),
+    };
+    let (k5x, k5p) = rhs_hamiltonian(m, &stage5);
+
+    let s5 = PhasePoint {
+        x: s.x
+            + dl * ((35.0 / 384.0) * k0x + (500.0 / 1113.0) * k2x + (125.0 / 192.0) * k3x
+                - (2187.0 / 6784.0) * k4x
+                + (11.0 / 84.0) * k5x),
+        p: s.p
+            + dl * ((35.0 / 384.0) * k0p + (500.0 / 1113.0) * k2p + (125.0 / 192.0) * k3p
+                - (2187.0 / 6784.0) * k4p
+                + (11.0 / 84.0) * k5p),
+    };
+    let (k6x, k6p) = rhs_hamiltonian(m, &s5);
+
+    let err_x = dl
+        * ((71.0 / 57600.0) * k0x - (71.0 / 16695.0) * k2x + (71.0 / 1920.0) * k3x
+            - (17253.0 / 339200.0) * k4x
+            + (22.0 / 525.0) * k5x
+            - (1.0 / 40.0) * k6x);
+    let err_p = dl
+        * ((71.0 / 57600.0) * k0p - (71.0 / 16695.0) * k2p + (71.0 / 1920.0) * k3p
+            - (17253.0 / 339200.0) * k4p
+            + (22.0 / 525.0) * k5p
+            - (1.0 / 40.0) * k6p);
+
+    let err = error_norm(s, &s5, &err_x, &err_p, tol);
     let accepted = err <= 1.0;
     let scale = if err > 0.0 {
         (STEP_SAFETY * err.powf(-0.2)).clamp(STEP_SHRINK_MIN, STEP_GROW_MAX)
@@ -147,24 +152,34 @@ pub fn rk45_step<M: Metric + ?Sized>(
         STEP_GROW_MAX
     };
 
-    StepResult {
+    let result = StepResult {
         state: if accepted { s5 } else { *s },
-        dx_start: kx[0],
-        dx_end: kx[6],
+        dx_start: k0x,
+        dx_end: k6x,
         err,
         dl_used: dl,
         dl_next: dl * scale,
         accepted,
-    }
+    };
+    let k_next = if accepted { (k6x, k6p) } else { k0 };
+    (result, k_next)
 }
 
-fn error_norm(s0: &PhasePoint, s5: &PhasePoint, s4: &PhasePoint, tol: &Tolerances) -> f64 {
+fn error_norm(
+    s0: &PhasePoint,
+    s5: &PhasePoint,
+    err_x: &Vec4,
+    err_p: &Vec4,
+    tol: &Tolerances,
+) -> f64 {
     let mut sum = 0.0;
     for i in 0..4 {
         let sc_x = tol.atol + tol.rtol * s0.x[i].abs().max(s5.x[i].abs());
-        sum += ((s5.x[i] - s4.x[i]) / sc_x).powi(2);
+        let rx = err_x[i] / sc_x;
+        sum += rx * rx;
         let sc_p = tol.atol + tol.rtol * s0.p[i].abs().max(s5.p[i].abs());
-        sum += ((s5.p[i] - s4.p[i]) / sc_p).powi(2);
+        let rp = err_p[i] / sc_p;
+        sum += rp * rp;
     }
     (sum / 8.0).sqrt()
 }

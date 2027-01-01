@@ -1,5 +1,5 @@
 use crate::geometry::{raise, PhasePoint, Vec4};
-use crate::integrator::{rk45_step, rk4_step, StepResult, Tolerances};
+use crate::integrator::{rk45_step_fsal, rk4_step, StepResult, Tolerances};
 use crate::render::DiskVolume;
 use crate::spacetimes::{SkySide, Spacetime};
 
@@ -98,11 +98,14 @@ pub fn trace_with_stats<S: Spacetime + ?Sized>(
     let (mut s, alignment) = spacetime.align_ray(start);
     let mut dl = cfg.dl_init.clamp(cfg.dl_min, cfg.dl_max);
     let t_start = s.x[0];
+    let mut r = spacetime.radius(&s.x);
+    let mut z = spacetime.equator_distance(&s.x);
+    let mut k = spacetime.hamiltonian_rhs(&s.x, &s.p);
     let mut stats = TraceStats {
         affine_length: 0.0,
         coord_time: 0.0,
         equatorial_crossings: 0,
-        min_radius: spacetime.radius(&s.x),
+        min_radius: r,
         steps_accepted: 0,
         steps_rejected: 0,
     };
@@ -112,24 +115,25 @@ pub fn trace_with_stats<S: Spacetime + ?Sized>(
         if spacetime.is_captured(&s.x) {
             return (Termination::Captured { state: s }, stats);
         }
-        if spacetime.radius(&s.x) > cfg.escape_radius {
-            let v = raise(&spacetime.g_inv(&s.x), &s.p);
+        if r > cfg.escape_radius {
             let escaped = Termination::Escaped {
                 side: spacetime.sky_side(&s.x),
-                dir: alignment.apply(spacetime.embed_direction(&s.x, &v)),
+                dir: alignment.apply(spacetime.embed_direction(&s.x, &k.0)),
                 state: s,
             };
             return (escaped, stats);
         }
 
-        let step = rk45_step(spacetime, &s, dl, &cfg.tol);
+        let (step, k_next) = rk45_step_fsal(spacetime, &s, k, dl, &cfg.tol);
         if step.accepted {
-            let crossing =
-                spacetime.equator_distance(&s.x) * spacetime.equator_distance(&step.state.x) < 0.0;
+            let z_next = spacetime.equator_distance(&step.state.x);
+            let r_next = spacetime.radius(&step.state.x);
+            let crossing = z * z_next < 0.0;
             stats.steps_accepted += 1;
             if crossing {
                 if let Some(annulus) = &cfg.disk {
-                    if let Some((hit, dl_to_hit)) = annulus_crossing(spacetime, &s, &step, annulus)
+                    if let Some((hit, dl_to_hit)) =
+                        annulus_crossing(spacetime, &s, r, z, &step, r_next, z_next, annulus)
                     {
                         stats.affine_length += dl_to_hit;
                         stats.coord_time = (t_start - hit.x[0]).abs();
@@ -140,8 +144,11 @@ pub fn trace_with_stats<S: Spacetime + ?Sized>(
                 stats.equatorial_crossings += 1;
             }
             stats.affine_length += step.dl_used;
-            stats.min_radius = stats.min_radius.min(spacetime.radius(&step.state.x));
+            stats.min_radius = stats.min_radius.min(r_next);
             s = step.state;
+            r = r_next;
+            z = z_next;
+            k = k_next;
         } else {
             stats.steps_rejected += 1;
             if step.dl_used <= cfg.dl_min {
@@ -151,7 +158,6 @@ pub fn trace_with_stats<S: Spacetime + ?Sized>(
         dl = step.dl_next.clamp(cfg.dl_min, cfg.dl_max);
         if let Some(annulus) = &cfg.disk {
             let (lo, hi) = annulus.band();
-            let r = spacetime.radius(&s.x);
             if r >= lo && r <= hi {
                 dl = dl.min(annulus.dl_clamp());
             }
@@ -188,11 +194,14 @@ pub fn trace_disk<S: Spacetime + ?Sized>(
     let (mut s, alignment) = spacetime.align_ray(start);
     let mut dl = cfg.dl_init.clamp(cfg.dl_min, cfg.dl_max);
     let t_start = s.x[0];
+    let mut r = spacetime.radius(&s.x);
+    let mut z = spacetime.equator_distance(&s.x);
+    let mut k = spacetime.hamiltonian_rhs(&s.x, &s.p);
     let mut stats = TraceStats {
         affine_length: 0.0,
         coord_time: 0.0,
         equatorial_crossings: 0,
-        min_radius: spacetime.radius(&s.x),
+        min_radius: r,
         steps_accepted: 0,
         steps_rejected: 0,
     };
@@ -226,12 +235,11 @@ pub fn trace_disk<S: Spacetime + ?Sized>(
                 first_crossing,
             };
         }
-        if spacetime.radius(&s.x) > cfg.escape_radius {
-            let v = raise(&spacetime.g_inv(&s.x), &s.p);
+        if r > cfg.escape_radius {
             return DiskTrace {
                 termination: Termination::Escaped {
                     side: spacetime.sky_side(&s.x),
-                    dir: alignment.apply(spacetime.embed_direction(&s.x, &v)),
+                    dir: alignment.apply(spacetime.embed_direction(&s.x, &k.0)),
                     state: s,
                 },
                 stats,
@@ -241,7 +249,7 @@ pub fn trace_disk<S: Spacetime + ?Sized>(
             };
         }
 
-        let step = rk45_step(spacetime, &s, dl, &cfg.tol);
+        let (step, k_next) = rk45_step_fsal(spacetime, &s, k, dl, &cfg.tol);
         if step.accepted {
             stats.steps_accepted += 1;
 
@@ -259,14 +267,13 @@ pub fn trace_disk<S: Spacetime + ?Sized>(
                 );
             }
 
-            let crossing =
-                spacetime.equator_distance(&s.x) * spacetime.equator_distance(&step.state.x) < 0.0;
+            let z_next = spacetime.equator_distance(&step.state.x);
+            let r_next = spacetime.radius(&step.state.x);
+            let crossing = z * z_next < 0.0;
             if crossing {
-                if let Some((hit, _)) = cfg
-                    .disk
-                    .as_ref()
-                    .and_then(|annulus| annulus_crossing(spacetime, &s, &step, annulus))
-                {
+                if let Some((hit, _)) = cfg.disk.as_ref().and_then(|annulus| {
+                    annulus_crossing(spacetime, &s, r, z, &step, r_next, z_next, annulus)
+                }) {
                     let r_hit = spacetime.radius(&hit.x);
                     let g_hit = g_at(&hit, false);
                     if first_crossing.is_none() {
@@ -303,8 +310,11 @@ pub fn trace_disk<S: Spacetime + ?Sized>(
             }
 
             stats.affine_length += step.dl_used;
-            stats.min_radius = stats.min_radius.min(spacetime.radius(&step.state.x));
+            stats.min_radius = stats.min_radius.min(r_next);
             s = step.state;
+            r = r_next;
+            z = z_next;
+            k = k_next;
 
             if !thin && tau > TAU_CUTOFF {
                 return DiskTrace {
@@ -331,16 +341,12 @@ pub fn trace_disk<S: Spacetime + ?Sized>(
         dl = step.dl_next.clamp(cfg.dl_min, cfg.dl_max);
         if let Some(annulus) = &cfg.disk {
             let (lo, hi) = annulus.band();
-            let r = spacetime.radius(&s.x);
             if r >= lo && r <= hi {
                 dl = dl.min(annulus.dl_clamp());
-                if !thin {
-                    let z = spacetime.equator_distance(&s.x).abs();
-                    if z < N_SIGMA * volume.scale_height(r) {
-                        let speed = spatial_speed(spacetime, &s);
-                        if speed > 0.0 {
-                            dl = dl.min(volume.scale_height(r) / (SUBSTEP_K * speed));
-                        }
+                if !thin && z.abs() < N_SIGMA * volume.scale_height(r) {
+                    let speed = spatial_speed(&k.0);
+                    if speed > 0.0 {
+                        dl = dl.min(volume.scale_height(r) / (SUBSTEP_K * speed));
                     }
                 }
             }
@@ -402,23 +408,24 @@ fn equatorial_projection(x: &Vec4) -> Vec4 {
     Vec4::new(x[0], x[1], x[2], 0.0)
 }
 
-fn spatial_speed<S: Spacetime + ?Sized>(spacetime: &S, s: &PhasePoint) -> f64 {
-    let v = raise(&spacetime.g_inv(&s.x), &s.p);
+fn spatial_speed(v: &Vec4) -> f64 {
     (v[1] * v[1] + v[2] * v[2] + v[3] * v[3]).sqrt()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn annulus_crossing<S: Spacetime + ?Sized>(
     spacetime: &S,
     s0: &PhasePoint,
+    r0: f64,
+    z0: f64,
     step: &StepResult,
+    r1: f64,
+    z1: f64,
     annulus: &EquatorialAnnulus,
 ) -> Option<(PhasePoint, f64)> {
-    let z0 = spacetime.equator_distance(&s0.x);
-    let z1 = spacetime.equator_distance(&step.state.x);
-
     let (lo, hi) = annulus.band();
     let in_band = |r: f64| r >= lo && r <= hi;
-    if !in_band(spacetime.radius(&s0.x)) && !in_band(spacetime.radius(&step.state.x)) {
+    if !in_band(r0) && !in_band(r1) {
         return None;
     }
 
