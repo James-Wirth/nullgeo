@@ -194,17 +194,19 @@ pub fn trace_geometry<S: Spacetime + Sync + ?Sized>(
 
     let base_offsets = camera.subpixel_offsets_for(camera.spec.supersample);
     let samples = base_offsets.len();
-    let mut rays = Vec::with_capacity(pixels * samples);
-    for offset in &base_offsets {
-        let trace_pixel = |pixel: usize| probe(&generator(pixel, *offset));
-        #[cfg(feature = "parallel")]
-        {
-            use rayon::prelude::*;
-            rays.par_extend((0..pixels).into_par_iter().map(trace_pixel));
-        }
-        #[cfg(not(feature = "parallel"))]
-        rays.extend((0..pixels).map(trace_pixel));
-    }
+    let total = pixels * samples;
+    let trace_index = |index: usize| {
+        let sample = index / pixels;
+        let pixel = index % pixels;
+        probe(&generator(pixel, base_offsets[sample]))
+    };
+    #[cfg(feature = "parallel")]
+    let rays: Vec<RayInfo> = {
+        use rayon::prelude::*;
+        (0..total).into_par_iter().map(trace_index).collect()
+    };
+    #[cfg(not(feature = "parallel"))]
+    let rays: Vec<RayInfo> = (0..total).map(trace_index).collect();
 
     let mut refined = vec![Vec::new(); pixels];
     if camera.spec.supersample_max > camera.spec.supersample {
@@ -217,22 +219,25 @@ pub fn trace_geometry<S: Spacetime + Sync + ?Sized>(
         );
         let flagged: Vec<usize> = (0..pixels).filter(|&p| mask[p]).collect();
         let refine_offsets = camera.subpixel_offsets_for(camera.spec.supersample_max);
-        let refine_pixel = |&pixel: &usize| -> (usize, Vec<RayInfo>) {
-            let samples = refine_offsets
-                .iter()
-                .map(|offset| probe(&generator(pixel, *offset)))
-                .collect();
-            (pixel, samples)
+        let refine_samples = refine_offsets.len();
+        let refine_total = flagged.len() * refine_samples;
+        let trace_refined = |index: usize| {
+            let pixel = flagged[index / refine_samples];
+            let offset = refine_offsets[index % refine_samples];
+            probe(&generator(pixel, offset))
         };
         #[cfg(feature = "parallel")]
-        let traced: Vec<(usize, Vec<RayInfo>)> = {
+        let flat_refined: Vec<RayInfo> = {
             use rayon::prelude::*;
-            flagged.par_iter().map(refine_pixel).collect()
+            (0..refine_total)
+                .into_par_iter()
+                .map(trace_refined)
+                .collect()
         };
         #[cfg(not(feature = "parallel"))]
-        let traced: Vec<(usize, Vec<RayInfo>)> = flagged.iter().map(refine_pixel).collect();
-        for (pixel, samples) in traced {
-            refined[pixel] = samples;
+        let flat_refined: Vec<RayInfo> = (0..refine_total).map(trace_refined).collect();
+        for (chunk, &pixel) in flat_refined.chunks_exact(refine_samples).zip(&flagged) {
+            refined[pixel] = chunk.to_vec();
         }
     }
 

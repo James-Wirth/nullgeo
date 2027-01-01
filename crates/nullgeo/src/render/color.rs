@@ -1,7 +1,14 @@
+use std::sync::OnceLock;
+
 const LAMBDA_MIN_NM: f64 = 380.0;
 const LAMBDA_STEP_NM: f64 = 5.0;
 const LAMBDA_SAMPLES: usize = 81;
 const PLANCK_C2_NM_K: f64 = 1.438777e7;
+
+struct PlanckSample {
+    c2_over_lambda: f64,
+    weighted_bar: [f64; 3],
+}
 
 fn cmf_lobe(lambda: f64, mu: f64, sigma_lo: f64, sigma_hi: f64) -> f64 {
     let sigma = if lambda < mu { sigma_lo } else { sigma_hi };
@@ -20,26 +27,35 @@ fn cie_xyz_bar(lambda: f64) -> [f64; 3] {
     [x, y, z]
 }
 
-fn planck_spectral_radiance(lambda_nm: f64, temperature: f64) -> f64 {
-    if temperature <= 0.0 {
-        return 0.0;
-    }
-    let x = (PLANCK_C2_NM_K / (lambda_nm * temperature)).exp() - 1.0;
-    1.0 / (lambda_nm.powi(5) * x)
+fn planck_table() -> &'static [PlanckSample; LAMBDA_SAMPLES] {
+    static TABLE: OnceLock<[PlanckSample; LAMBDA_SAMPLES]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let scale = LAMBDA_STEP_NM * 1e15;
+        std::array::from_fn(|i| {
+            let lambda = LAMBDA_MIN_NM + LAMBDA_STEP_NM * i as f64;
+            let factor = scale / lambda.powi(5);
+            let bar = cie_xyz_bar(lambda);
+            PlanckSample {
+                c2_over_lambda: PLANCK_C2_NM_K / lambda,
+                weighted_bar: [bar[0] * factor, bar[1] * factor, bar[2] * factor],
+            }
+        })
+    })
 }
 
 pub fn planck_xyz(temperature: f64) -> [f64; 3] {
-    let mut xyz = [0.0; 3];
-    for i in 0..LAMBDA_SAMPLES {
-        let lambda = LAMBDA_MIN_NM + LAMBDA_STEP_NM * i as f64;
-        let radiance = planck_spectral_radiance(lambda, temperature);
-        let bar = cie_xyz_bar(lambda);
-        for (acc, b) in xyz.iter_mut().zip(bar) {
-            *acc += radiance * b;
-        }
+    if temperature <= 0.0 {
+        return [0.0; 3];
     }
-    let scale = LAMBDA_STEP_NM * 1e15;
-    xyz.map(|c| c * scale)
+    let inv_t = 1.0 / temperature;
+    let mut xyz = [0.0; 3];
+    for sample in planck_table() {
+        let inv_exp = 1.0 / ((sample.c2_over_lambda * inv_t).exp() - 1.0);
+        xyz[0] += inv_exp * sample.weighted_bar[0];
+        xyz[1] += inv_exp * sample.weighted_bar[1];
+        xyz[2] += inv_exp * sample.weighted_bar[2];
+    }
+    xyz
 }
 
 pub fn xyz_to_linear_srgb(xyz: [f64; 3]) -> [f64; 3] {

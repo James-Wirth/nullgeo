@@ -61,6 +61,9 @@ impl SkyMap {
     }
 
     pub fn sample(&self, dir: [f64; 3]) -> [f32; 3] {
+        if let SkyMap::Uniform(color) = self {
+            return *color;
+        }
         let theta = dir[2].clamp(-1.0, 1.0).acos();
         let phi = dir[1].atan2(dir[0]);
         match self {
