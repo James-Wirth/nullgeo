@@ -1,5 +1,5 @@
 use nullgeo::geometry::{fd_partials, Mat4, Metric, Vec4};
-use nullgeo::spacetimes::{Kerr, Minkowski, ReissnerNordstrom, Schwarzschild};
+use nullgeo::spacetimes::{Ellis, Kerr, Minkowski, ReissnerNordstrom, Schwarzschild};
 
 fn sample_points() -> Vec<Vec4> {
     vec![
@@ -179,4 +179,65 @@ fn schwarzschild_is_ingoing_kerr_schild() {
         g[(0, 2)].abs() < 1e-14 && g[(0, 3)].abs() < 1e-14,
         "g_ty, g_tz"
     );
+}
+
+#[test]
+fn direct_hamiltonian_rhs_matches_matrix_form() {
+    fn assert_rhs_matches<M: Metric>(m: &M, x: &Vec4, p: &Vec4, ctx: &str) {
+        let (dx, dp) = m.hamiltonian_rhs(x, p);
+        let dx_ref = m.g_inv(x) * p;
+        let dginv = m.dg_inv(x);
+        let mut dp_ref = Vec4::zeros();
+        for mu in 0..4 {
+            let v = dginv[mu] * p;
+            dp_ref[mu] = -0.5 * p.dot(&v);
+        }
+        let dx_scale = dx_ref.amax().max(1.0);
+        let dp_scale = dp_ref.amax().max(1.0);
+        for mu in 0..4 {
+            assert!(
+                (dx[mu] - dx_ref[mu]).abs() <= 1e-12 * dx_scale,
+                "{ctx}: dx[{mu}] mismatch ({} vs {})",
+                dx[mu],
+                dx_ref[mu]
+            );
+            assert!(
+                (dp[mu] - dp_ref[mu]).abs() <= 1e-12 * dp_scale,
+                "{ctx}: dp[{mu}] mismatch ({} vs {})",
+                dp[mu],
+                dp_ref[mu]
+            );
+        }
+    }
+
+    let momenta = [
+        Vec4::new(1.0, -0.7, 0.4, 0.5),
+        Vec4::new(1.3, 0.2, -0.9, -0.6),
+    ];
+    let mink = Minkowski;
+    let schw = Schwarzschild::new(1.0).unwrap();
+    let rn = ReissnerNordstrom::new(1.0, 0.8).unwrap();
+    let kerr_pos = Kerr::new(1.0, 0.9).unwrap();
+    let kerr_neg = Kerr::new(1.0, -0.6).unwrap();
+    let ellis = Ellis::new(1.5).unwrap();
+
+    for x in sample_points() {
+        for p in &momenta {
+            assert_rhs_matches(&mink, &x, p, "minkowski");
+            assert_rhs_matches(&schw, &x, p, "schwarzschild");
+            assert_rhs_matches(&rn, &x, p, "reissner-nordstrom");
+            assert_rhs_matches(&kerr_pos, &x, p, "kerr +0.9");
+            assert_rhs_matches(&kerr_neg, &x, p, "kerr -0.6");
+        }
+    }
+
+    let ellis_points = [
+        Vec4::new(0.0, 3.0, 1.1, 0.5),
+        Vec4::new(1.0, -2.5, 2.0, -1.2),
+    ];
+    for x in ellis_points {
+        for p in &momenta {
+            assert_rhs_matches(&ellis, &x, p, "ellis");
+        }
+    }
 }

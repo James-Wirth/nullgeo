@@ -14,19 +14,8 @@ impl Default for Tolerances {
     }
 }
 
-/// dx^mu/ds, dp_mu/ds.
 fn rhs_hamiltonian<M: Metric + ?Sized>(m: &M, s: &PhasePoint) -> (Vec4, Vec4) {
-    let ginv = m.g_inv(&s.x);
-    let dx = ginv * s.p;
-
-    let dginv = m.dg_inv(&s.x);
-    let mut dp = Vec4::zeros();
-    for mu in 0..4 {
-        let v = dginv[mu] * s.p;
-        dp[mu] = -0.5 * s.p.dot(&v);
-    }
-
-    (dx, dp)
+    m.hamiltonian_rhs(&s.x, &s.p)
 }
 
 pub fn rk4_step<M: Metric + ?Sized>(m: &M, s: &PhasePoint, dl: f64) -> PhasePoint {

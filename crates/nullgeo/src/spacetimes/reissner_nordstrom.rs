@@ -6,6 +6,7 @@ use crate::{Error, Result};
 pub struct ReissnerNordstrom {
     m: f64,
     q: f64,
+    r_capture_sq: f64,
 }
 
 impl ReissnerNordstrom {
@@ -15,7 +16,12 @@ impl ReissnerNordstrom {
                 "Reissner-Nordstrom requires |Q| <= M, got Q = {q}, M = {m}"
             )));
         }
-        Ok(Self { m, q })
+        let r_cap = (m + (m * m - q * q).sqrt()) * (1.0 + 1e-3);
+        Ok(Self {
+            m,
+            q,
+            r_capture_sq: r_cap * r_cap,
+        })
     }
 
     pub fn mass(&self) -> f64 {
@@ -43,7 +49,8 @@ impl Chart for ReissnerNordstrom {}
 
 impl Spacetime for ReissnerNordstrom {
     fn is_captured(&self, x: &Vec4) -> bool {
-        self.radius(x) <= self.outer_horizon() * (1.0 + 1e-3)
+        let r2 = x[1] * x[1] + x[2] * x[2] + x[3] * x[3];
+        r2 <= self.r_capture_sq
     }
 }
 
@@ -61,5 +68,10 @@ impl Metric for ReissnerNordstrom {
     fn dg_inv(&self, x: &Vec4) -> [Mat4; 4] {
         let (r, n) = kerr_schild::radial_unit(x);
         kerr_schild::dg_inv(self.h(r), self.h_prime(r), r, n)
+    }
+
+    fn hamiltonian_rhs(&self, x: &Vec4, p: &Vec4) -> (Vec4, Vec4) {
+        let (r, n) = kerr_schild::radial_unit(x);
+        kerr_schild::hamiltonian_rhs(self.h(r), self.h_prime(r), r, n, p)
     }
 }

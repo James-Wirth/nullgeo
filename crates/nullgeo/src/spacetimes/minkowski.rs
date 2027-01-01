@@ -18,4 +18,7 @@ impl Metric for Minkowski {
     fn dg_inv(&self, _x: &Vec4) -> [Mat4; 4] {
         [Mat4::zeros(); 4]
     }
+    fn hamiltonian_rhs(&self, _x: &Vec4, p: &Vec4) -> (Vec4, Vec4) {
+        (Vec4::new(-p[0], p[1], p[2], p[3]), Vec4::zeros())
+    }
 }

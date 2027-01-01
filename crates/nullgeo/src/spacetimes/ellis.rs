@@ -70,6 +70,25 @@ impl Metric for Ellis {
         out[2][(3, 3)] = -2.0 * ct / (rho2 * s2 * st);
         out
     }
+
+    fn hamiltonian_rhs(&self, x: &Vec4, p: &Vec4) -> (Vec4, Vec4) {
+        let l = x[1];
+        let rho2 = self.rho_sq(l);
+        let inv_rho2 = 1.0 / rho2;
+        let (st, ct) = x[2].sin_cos();
+        let s2 = (st * st).max(1e-24);
+        let inv_s2 = 1.0 / s2;
+
+        let dx = Vec4::new(-p[0], p[1], p[2] * inv_rho2, p[3] * inv_rho2 * inv_s2);
+        let p3_sq_inv_s2 = p[3] * p[3] * inv_s2;
+        let dp = Vec4::new(
+            0.0,
+            l * inv_rho2 * inv_rho2 * (p[2] * p[2] + p3_sq_inv_s2),
+            ct * inv_rho2 * p3_sq_inv_s2 / st,
+            0.0,
+        );
+        (dx, dp)
+    }
 }
 
 impl Chart for Ellis {

@@ -5,6 +5,7 @@ use crate::{Error, Result};
 #[derive(Clone, Copy, Debug)]
 pub struct Schwarzschild {
     m: f64,
+    r_capture_sq: f64,
 }
 
 impl Schwarzschild {
@@ -14,7 +15,11 @@ impl Schwarzschild {
                 "Schwarzschild requires M >= 0 and finite, got M = {m}"
             )));
         }
-        Ok(Self { m })
+        let r_cap = 2.0 * m * (1.0 + 1e-3);
+        Ok(Self {
+            m,
+            r_capture_sq: r_cap * r_cap,
+        })
     }
 
     pub fn mass(&self) -> f64 {
@@ -26,7 +31,8 @@ impl Chart for Schwarzschild {}
 
 impl Spacetime for Schwarzschild {
     fn is_captured(&self, x: &Vec4) -> bool {
-        self.radius(x) <= 2.0 * self.m * (1.0 + 1e-3)
+        let r2 = x[1] * x[1] + x[2] * x[2] + x[3] * x[3];
+        r2 <= self.r_capture_sq
     }
 
     fn circular_orbits(&self) -> Option<&dyn CircularOrbits> {
@@ -59,5 +65,11 @@ impl Metric for Schwarzschild {
     fn dg_inv(&self, x: &Vec4) -> [Mat4; 4] {
         let (r, n) = kerr_schild::radial_unit(x);
         kerr_schild::dg_inv(self.m / r, -self.m / (r * r), r, n)
+    }
+
+    fn hamiltonian_rhs(&self, x: &Vec4, p: &Vec4) -> (Vec4, Vec4) {
+        let (r, n) = kerr_schild::radial_unit(x);
+        let h = self.m / r;
+        kerr_schild::hamiltonian_rhs(h, -h / r, r, n, p)
     }
 }

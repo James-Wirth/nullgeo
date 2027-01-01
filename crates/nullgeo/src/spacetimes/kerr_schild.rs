@@ -42,3 +42,24 @@ pub fn dg_inv(h: f64, h_prime: f64, r: f64, n: [f64; 3]) -> [Mat4; 4] {
     }
     out
 }
+
+pub fn hamiltonian_rhs(h: f64, h_prime: f64, r: f64, n: [f64; 3], p: &Vec4) -> (Vec4, Vec4) {
+    let np = n[0] * p[1] + n[1] * p[2] + n[2] * p[3];
+    let lp = np - p[0];
+    let two_h_lp = 2.0 * h * lp;
+    let dx = Vec4::new(
+        -p[0] + two_h_lp,
+        p[1] - two_h_lp * n[0],
+        p[2] - two_h_lp * n[1],
+        p[3] - two_h_lp * n[2],
+    );
+    let c_p = two_h_lp / r;
+    let c_n = lp * lp * h_prime - c_p * np;
+    let dp = Vec4::new(
+        0.0,
+        c_n * n[0] + c_p * p[1],
+        c_n * n[1] + c_p * p[2],
+        c_n * n[2] + c_p * p[3],
+    );
+    (dx, dp)
+}

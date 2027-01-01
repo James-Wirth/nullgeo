@@ -6,6 +6,7 @@ use crate::{Error, Result};
 pub struct Kerr {
     m: f64,
     a: f64,
+    r_capture_sq: f64,
 }
 
 impl Kerr {
@@ -15,7 +16,12 @@ impl Kerr {
                 "Kerr requires |a| <= M, got a = {a}, M = {m}"
             )));
         }
-        Ok(Self { m, a })
+        let r_cap = (m + (m * m - a * a).sqrt()) * (1.0 + 1e-3);
+        Ok(Self {
+            m,
+            a,
+            r_capture_sq: r_cap * r_cap,
+        })
     }
 
     pub fn mass(&self) -> f64 {
@@ -62,7 +68,7 @@ impl Chart for Kerr {
 
 impl Spacetime for Kerr {
     fn is_captured(&self, x: &Vec4) -> bool {
-        self.radius(x) <= self.outer_horizon() * (1.0 + 1e-3)
+        self.ks_radius_sq(x) <= self.r_capture_sq
     }
 
     fn circular_orbits(&self) -> Option<&dyn CircularOrbits> {
@@ -128,5 +134,48 @@ impl Metric for Kerr {
             out[i + 1] = -2.0 * (dh * ll + h * dll);
         }
         out
+    }
+
+    fn hamiltonian_rhs(&self, x: &Vec4, p: &Vec4) -> (Vec4, Vec4) {
+        let a = self.a;
+        let a2 = a * a;
+        let (px, py, pz) = (x[1], x[2], x[3]);
+        let r2 = self.ks_radius_sq(x);
+        let r = r2.sqrt().max(1e-20);
+        let r3 = r2 * r;
+        let sigma = (r2 * r2 + a2 * pz * pz).max(1e-300);
+        let inv_sigma = 1.0 / sigma;
+        let h = self.m * r3 * inv_sigma;
+        let q = r2 + a2;
+        let inv_q = 1.0 / q;
+        let l1 = (r * px + a * py) * inv_q;
+        let l2 = (r * py - a * px) * inv_q;
+        let l3 = pz / r;
+
+        let lp = -p[0] + l1 * p[1] + l2 * p[2] + l3 * p[3];
+        let two_h_lp = 2.0 * h * lp;
+        let dx = Vec4::new(
+            -p[0] + two_h_lp,
+            p[1] - two_h_lp * l1,
+            p[2] - two_h_lp * l2,
+            p[3] - two_h_lp * l3,
+        );
+
+        let dr0 = r3 * px * inv_sigma;
+        let dr1 = r3 * py * inv_sigma;
+        let dr2 = r * pz * q * inv_sigma;
+
+        let dh_dr = self.m * (3.0 * r2 - 4.0 * r3 * r3 * inv_sigma) * inv_sigma;
+        let dl_dr_dot_p =
+            ((px - 2.0 * r * l1) * p[1] + (py - 2.0 * r * l2) * p[2]) * inv_q - (pz / r2) * p[3];
+        let dp_dr = lp * lp * dh_dr + two_h_lp * dl_dr_dot_p;
+
+        let dp = Vec4::new(
+            0.0,
+            dr0 * dp_dr + two_h_lp * (r * p[1] - a * p[2]) * inv_q,
+            dr1 * dp_dr + two_h_lp * (a * p[1] + r * p[2]) * inv_q,
+            dr2 * dp_dr + two_h_lp * (p[3] / r - lp * a2 * pz * inv_sigma),
+        );
+        (dx, dp)
     }
 }
