@@ -233,7 +233,7 @@ fn run_propagate_with<S: Spacetime>(spacetime: &S, args: &PropagateArgs) -> Resu
             status = "stalled";
             break;
         }
-        dl = step.dl_next.clamp(defaults.dl_min, defaults.dl_max);
+        dl = step.dl_next.clamp(defaults.dl_min, 5.0);
     }
     eprintln!(
         "{status} at lambda = {lambda}, r = {}",

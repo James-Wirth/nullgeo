@@ -40,7 +40,7 @@ impl Default for TraceConfig {
             tol: Tolerances::default(),
             dl_init: 0.1,
             dl_min: 1e-9,
-            dl_max: 5.0,
+            dl_max: 50.0,
             max_steps: 100_000,
             escape_radius: 1.0e3,
             disk: None,
@@ -159,7 +159,9 @@ pub fn trace_with_stats<S: Spacetime + ?Sized>(
         if let Some(annulus) = &cfg.disk {
             let (lo, hi) = annulus.band();
             if r >= lo && r <= hi {
-                dl = dl.min(annulus.dl_clamp());
+                let dz_rate = spacetime.equator_distance_rate(&s.x, &k.0).abs();
+                let z_clamp = (0.5 * z.abs() / dz_rate.max(1.0)).max(annulus.dl_clamp());
+                dl = dl.min(z_clamp);
             }
         }
     }
@@ -342,7 +344,9 @@ pub fn trace_disk<S: Spacetime + ?Sized>(
         if let Some(annulus) = &cfg.disk {
             let (lo, hi) = annulus.band();
             if r >= lo && r <= hi {
-                dl = dl.min(annulus.dl_clamp());
+                let dz_rate = spacetime.equator_distance_rate(&s.x, &k.0).abs();
+                let z_clamp = (0.5 * z.abs() / dz_rate.max(1.0)).max(annulus.dl_clamp());
+                dl = dl.min(z_clamp);
                 if !thin && z.abs() < N_SIGMA * volume.scale_height(r) {
                     let speed = spatial_speed(&k.0);
                     if speed > 0.0 {
