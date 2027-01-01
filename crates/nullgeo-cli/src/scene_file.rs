@@ -5,7 +5,7 @@ use nullgeo::integrator::Tolerances;
 use nullgeo::spacetimes::{Ellis, Kerr, Minkowski, ReissnerNordstrom, Schwarzschild};
 use nullgeo::{
     Camera, CameraPose, CameraSpec, Colormap, Disk, DiskModel, EquirectImage, MapQuantity, SkyMap,
-    Spacetime, ToneCurve, TraceConfig,
+    ToneCurve, TraceConfig,
 };
 use serde::{Deserialize, Serialize};
 
@@ -258,16 +258,26 @@ fn default_graticule_width() -> f64 {
     0.25
 }
 
-pub fn build_spacetime(m: &MetricSection) -> Result<Box<dyn Spacetime + Sync>, String> {
+pub enum BuiltSpacetime {
+    Minkowski(Minkowski),
+    Schwarzschild(Schwarzschild),
+    ReissnerNordstrom(ReissnerNordstrom),
+    Kerr(Kerr),
+    Ellis(Ellis),
+}
+
+pub fn build_spacetime(m: &MetricSection) -> Result<BuiltSpacetime, String> {
     let invalid = |e: nullgeo::Error| format!("invalid metric: {e}");
     Ok(match m.kind {
-        MetricKind::Minkowski => Box::new(Minkowski),
-        MetricKind::Schwarzschild => Box::new(Schwarzschild::new(m.mass).map_err(invalid)?),
-        MetricKind::ReissnerNordstrom => {
-            Box::new(ReissnerNordstrom::new(m.mass, m.charge).map_err(invalid)?)
+        MetricKind::Minkowski => BuiltSpacetime::Minkowski(Minkowski),
+        MetricKind::Schwarzschild => {
+            BuiltSpacetime::Schwarzschild(Schwarzschild::new(m.mass).map_err(invalid)?)
         }
-        MetricKind::Kerr => Box::new(Kerr::new(m.mass, m.spin).map_err(invalid)?),
-        MetricKind::Ellis => Box::new(Ellis::new(m.b0).map_err(invalid)?),
+        MetricKind::ReissnerNordstrom => BuiltSpacetime::ReissnerNordstrom(
+            ReissnerNordstrom::new(m.mass, m.charge).map_err(invalid)?,
+        ),
+        MetricKind::Kerr => BuiltSpacetime::Kerr(Kerr::new(m.mass, m.spin).map_err(invalid)?),
+        MetricKind::Ellis => BuiltSpacetime::Ellis(Ellis::new(m.b0).map_err(invalid)?),
     })
 }
 

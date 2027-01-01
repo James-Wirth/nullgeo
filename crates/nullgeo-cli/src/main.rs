@@ -9,12 +9,25 @@ use nullgeo::geometry::Vec4;
 use nullgeo::integrator::{hamiltonian, rk45_step, Tolerances};
 use nullgeo::{
     colorize, quantize16, quantize8, render, shade_beauty, shade_map, tone_map_curve,
-    trace_geometry, Camera, CameraPose, CameraSpec, Colormap, Scene, SkyMap, TraceConfig,
+    trace_geometry, Camera, CameraPose, CameraSpec, Colormap, Scene, SkyMap, Spacetime,
+    TraceConfig,
 };
 use scene_file::{
-    build_camera, build_disk, build_sky, build_spacetime, build_trace_config, MetricKind,
-    MetricSection, OutputFormat, OutputSection, SceneFile,
+    build_camera, build_disk, build_sky, build_spacetime, build_trace_config, BuiltSpacetime,
+    MetricKind, MetricSection, OutputFormat, OutputSection, SceneFile,
 };
+
+macro_rules! dispatch_spacetime {
+    ($spacetime:expr, |$s:ident| $body:expr) => {
+        match $spacetime {
+            BuiltSpacetime::Minkowski($s) => $body,
+            BuiltSpacetime::Schwarzschild($s) => $body,
+            BuiltSpacetime::ReissnerNordstrom($s) => $body,
+            BuiltSpacetime::Kerr($s) => $body,
+            BuiltSpacetime::Ellis($s) => $body,
+        }
+    };
+}
 
 #[derive(Parser, Debug)]
 #[command(name = "nullgeo", about = "nullgeo - general relativistic ray tracing")]
@@ -131,7 +144,10 @@ fn run_propagate(args: &PropagateArgs) -> Result<(), String> {
         charge: args.charge,
         b0: args.b0,
     })?;
+    dispatch_spacetime!(&spacetime, |s| run_propagate_with(s, args))
+}
 
+fn run_propagate_with<S: Spacetime>(spacetime: &S, args: &PropagateArgs) -> Result<(), String> {
     let (pos, dir) = (&args.pos, &args.dir);
     if pos.len() != 3 || dir.len() != 3 {
         return Err("--pos and --dir each need three components, e.g. --pos=-20,0,0".into());
@@ -166,9 +182,7 @@ fn run_propagate(args: &PropagateArgs) -> Result<(), String> {
         },
     )
     .map_err(|e| format!("invalid ray: {e}"))?;
-    let ray = camera
-        .pixel_rays(spacetime.as_ref())
-        .map_err(|e| e.to_string())?[0];
+    let ray = camera.pixel_rays(spacetime).map_err(|e| e.to_string())?[0];
 
     let defaults = TraceConfig::default();
     let escape_radius = args.escape_radius.unwrap_or_else(|| {
@@ -192,7 +206,7 @@ fn run_propagate(args: &PropagateArgs) -> Result<(), String> {
     writeln!(out, "lambda,t,x,y,z,H").map_err(write_err)?;
     let mut emit = |lambda: f64, s: &nullgeo::PhasePoint| -> Result<(), String> {
         let [px, py, pz] = spacetime.embed(&s.x);
-        let h = hamiltonian(spacetime.as_ref(), s);
+        let h = hamiltonian(spacetime, s);
         writeln!(out, "{lambda},{},{px},{py},{pz},{h}", s.x[0]).map_err(write_err)
     };
 
@@ -210,7 +224,7 @@ fn run_propagate(args: &PropagateArgs) -> Result<(), String> {
             status = "escaped";
             break;
         }
-        let step = rk45_step(spacetime.as_ref(), &s, dl, &tol);
+        let step = rk45_step(spacetime, &s, dl, &tol);
         if step.accepted {
             s = step.state;
             lambda += step.dl_used;
@@ -260,8 +274,8 @@ fn run_render(path: &str, transfer_export: Option<&Path>) -> Result<(), String> 
         }
     }
 
-    let buffer =
-        trace_geometry(spacetime.as_ref(), &camera, &scene, &cfg).map_err(|e| e.to_string())?;
+    let buffer = dispatch_spacetime!(&spacetime, |s| trace_geometry(s, &camera, &scene, &cfg))
+        .map_err(|e| e.to_string())?;
 
     if let Some(destination) = transfer_export {
         transfer::write(destination, &buffer, &camera, &scene, &cfg, &file, &text)?;
@@ -428,7 +442,7 @@ fn run_shadow(args: &ShadowArgs) -> Result<(), String> {
         sky_secondary: None,
         disk: None,
     };
-    let img = render(spacetime.as_ref(), &camera, &scene, &cfg)
+    let img = dispatch_spacetime!(&spacetime, |s| render(s, &camera, &scene, &cfg))
         .map_err(|e| format!("trace failed: {e}"))?;
     let gray: Vec<u8> = img
         .data
