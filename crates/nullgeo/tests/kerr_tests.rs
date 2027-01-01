@@ -2,7 +2,7 @@ use nullgeo::geometry::{build_coframe, make_null_covector, raise};
 use nullgeo::geometry::{Mat4, Metric, PhasePoint, Vec4};
 use nullgeo::integrator::{hamiltonian, rk45_step, Tolerances};
 use nullgeo::spacetimes::{Kerr, Schwarzschild};
-use nullgeo::{trace, Chart, Termination, TraceConfig};
+use nullgeo::{trace, Chart, Spacetime, Termination, TraceConfig};
 
 fn sample_points() -> Vec<Vec4> {
     vec![
@@ -258,5 +258,36 @@ fn prograde_rays_deflect_less_than_retrograde() {
     assert!(
         prograde + 0.05 < retrograde,
         "frame dragging sign: prograde deflection {prograde:.4} vs retrograde {retrograde:.4}"
+    );
+}
+
+#[test]
+fn guaranteed_capture_fires_only_inside_photon_barrier_when_inward() {
+    let kerr = Kerr::new(1.0, 0.9).unwrap();
+    let r_ph_pro = photon_orbit_radius(1.0, 0.9, true);
+    let r_ph_ret = photon_orbit_radius(1.0, 0.9, false);
+
+    let inward_polar = backward_ray(&kerr, Vec4::new(0.0, 0.0, 0.0, 2.0), [0.0, 0.0, -1.0], 1.0);
+    let (dx_in, _) = kerr.hamiltonian_rhs(&inward_polar.x, &inward_polar.p);
+    assert!(
+        kerr.guaranteed_capture(&inward_polar.x, &inward_polar.p, &dx_in)
+            .is_some(),
+        "inward polar ray at r=2M inside polar photon sphere must be guaranteed captured"
+    );
+
+    let outward_polar = backward_ray(&kerr, Vec4::new(0.0, 0.0, 0.0, 2.0), [0.0, 0.0, 1.0], 1.0);
+    let (dx_out, _) = kerr.hamiltonian_rhs(&outward_polar.x, &outward_polar.p);
+    assert!(
+        kerr.guaranteed_capture(&outward_polar.x, &outward_polar.p, &dx_out)
+            .is_none(),
+        "outward ray must never trigger guaranteed capture"
+    );
+
+    let far_inward = backward_ray(&kerr, Vec4::new(0.0, -10.0, 0.0, 0.0), [1.0, 0.0, 0.0], 1.0);
+    let (dx_far, _) = kerr.hamiltonian_rhs(&far_inward.x, &far_inward.p);
+    assert!(
+        kerr.guaranteed_capture(&far_inward.x, &far_inward.p, &dx_far)
+            .is_none(),
+        "ray outside photon sphere (r=10M > {r_ph_ret:.2}M > {r_ph_pro:.2}M) must not trigger"
     );
 }
